@@ -82,7 +82,7 @@ npm install
 ### Run
 
 ```bash
-npm start
+npx expo start
 ```
 
 Then use:
@@ -90,6 +90,10 @@ Then use:
 - **Android**: `a`
 - **iOS**: `i`
 - **Web**: `w`
+
+### Test
+
+After starting the project you can test on Expo Go by scanning the QR Code.
 
 ## Build & Release (EAS)
 
@@ -111,7 +115,7 @@ eas build -p android
 
 ## Scripts
 
-- `npm start` — start Expo
-- `npm run android` — start for Android
-- `npm run ios` — start for iOS
-- `npm run web` — start for web
+- `npx expo start` — start Expo
+- `npx expo run android` — start for Android
+- `npx expo run ios` — start for iOS
+- `npx expo run web` — start for web
