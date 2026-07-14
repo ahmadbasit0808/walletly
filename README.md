@@ -1,10 +1,20 @@
 # Walletly — Finance Tracker (Expo + React Native)
 
-<p align="center">
-  <video src="docs/demo.mp4" controls autoplay loop muted playsinline style="max-width: 100%; height:500;"></video>
-</p>
-
 Walletly is a simple finance tracker built with **Expo (React Native)**. It stores your data locally using **SQLite** (via `expo-sqlite`), supports basic transaction management, and includes backup/restore.
+
+## Screenshots
+
+|                   Dashboard                    |                Add Transaction                 |               Edit Transactions                |
+| :--------------------------------------------: | :--------------------------------------------: | :--------------------------------------------: |
+| <img src="docs/1784048127691.jpg" width="220"> | <img src="docs/1784048716730.jpg" width="220"> | <img src="docs/1784048215356.jpg" width="220"> |
+
+|                    History                     |                    Summary                     |                    Settings                    |
+| :--------------------------------------------: | :--------------------------------------------: | :--------------------------------------------: |
+| <img src="docs/1784048174523.jpg" width="220"> | <img src="docs/1784048185368.jpg" width="220"> | <img src="docs/1784048194932.jpg" width="220"> |
+
+|                  Data Backup                   |
+| :--------------------------------------------: |
+| <img src="docs/1784048204249.jpg" width="220"> |
 
 ## Features
 
