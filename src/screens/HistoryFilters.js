@@ -6,12 +6,16 @@ const KIND_OPTIONS = [
   { key: "all", label: "All", icon: "apps-outline" },
   { key: "cash", label: "Cash", icon: "cash-outline" },
   { key: "online", label: "Online", icon: "phone-portrait-outline" },
+  { key: "pending", label: "Debts", icon: "people-outline" },
 ];
 
 export default function HistoryFilters({
   theme,
   kind,
   onChangeKind,
+  debtors = [],
+  selectedDebtorId = "all",
+  onChangeDebtor,
   onOpenStartPicker,
   onOpenEndPicker,
   onClear,
@@ -56,6 +60,61 @@ export default function HistoryFilters({
           );
         })}
       </View>
+
+      {/* Debtor Filter Chips (if debtors exist) */}
+      {debtors.length > 0 && (
+        <View style={styles.debtorFilterWrap}>
+          <TouchableOpacity
+            style={[
+              styles.debtorFilterChip,
+              { backgroundColor: theme.bg },
+              selectedDebtorId === "all" && {
+                backgroundColor: "#6c63ff22",
+                borderColor: "#6c63ff",
+              },
+            ]}
+            onPress={() => onChangeDebtor("all")}
+          >
+            <Text
+              style={[
+                styles.debtorFilterChipText,
+                { color: selectedDebtorId === "all" ? "#6c63ff" : theme.textMuted },
+                selectedDebtorId === "all" && { fontWeight: "700" },
+              ]}
+            >
+              All People
+            </Text>
+          </TouchableOpacity>
+
+          {debtors.map((d) => {
+            const active = selectedDebtorId === d.id;
+            return (
+              <TouchableOpacity
+                key={`filter-d-${d.id}`}
+                style={[
+                  styles.debtorFilterChip,
+                  { backgroundColor: theme.bg },
+                  active && {
+                    backgroundColor: "#6c63ff22",
+                    borderColor: "#6c63ff",
+                  },
+                ]}
+                onPress={() => onChangeDebtor(d.id)}
+              >
+                <Text
+                  style={[
+                    styles.debtorFilterChipText,
+                    { color: active ? "#6c63ff" : theme.textMuted },
+                    active && { fontWeight: "700" },
+                  ]}
+                >
+                  {d.name}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      )}
 
       {/* Date range row */}
       <View style={styles.dateRow}>
@@ -151,6 +210,21 @@ const styles = StyleSheet.create({
   },
   segmentLabelActive: {
     fontWeight: "700",
+  },
+  debtorFilterWrap: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
+  },
+  debtorFilterChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: "transparent",
+  },
+  debtorFilterChipText: {
+    fontSize: 12,
   },
   dateRow: {
     flexDirection: "row",

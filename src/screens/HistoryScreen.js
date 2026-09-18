@@ -7,27 +7,15 @@ import {
   TouchableOpacity,
   RefreshControl,
   Platform,
+  TextInput,
 } from "react-native";
 
 import { useFocusEffect } from "@react-navigation/native";
 import { Ionicons } from "@expo/vector-icons";
 import DateTimePicker from "@react-native-community/datetimepicker";
-import { getTransactions, getTransactionsFiltered } from "../db/database";
+import { getDebtors, getTransactionsFiltered, getTypeLabel } from "../db/database";
 import { useTheme } from "../context/ThemeContext";
 import HistoryFilters from "./HistoryFilters";
-
-const TYPE_LABELS = {
-  my_expense: "My Expense",
-  cash_received: "Others Cash",
-  father_expense: "Father's Expense",
-  father_pays_cash: "Father Paid (Cash)",
-  weekly_allowance: "Weekly Allowance",
-  online_received: "Online Received",
-  online_spent: "Online Spent",
-  cashout: "Cashout",
-  deposit: "Deposit",
-  father_pays_online: "Father Paid (Online)",
-};
 
 const TYPE_COLORS = {
   my_expense: "#ff6b6b",
@@ -40,6 +28,8 @@ const TYPE_COLORS = {
   cashout: "#a9e34b",
   deposit: "#a9e34b",
   father_pays_online: "#69db7c",
+  savings_add: "#f59f00",
+  savings_withdraw: "#12b886",
 };
 
 function TransactionItem({ item, onPress, theme }) {
@@ -62,6 +52,7 @@ function TransactionItem({ item, onPress, theme }) {
   const hours = date.getHours();
   const dateStr = `${date.getDate()} ${months[date.getMonth()]} ${date.getFullYear()}`;
   const timeStr = `${hours % 12 || 12}:${String(date.getMinutes()).padStart(2, "0")} ${hours < 12 ? "AM" : "PM"}`;
+  const label = getTypeLabel(item.type, item.debtor_name);
 
   return (
     <TouchableOpacity
@@ -71,25 +62,30 @@ function TransactionItem({ item, onPress, theme }) {
     >
       <View style={[styles.txDot, { backgroundColor: color }]} />
       <View style={styles.txInfo}>
-        <Text style={[styles.txDesc, { color: theme.text }]}>
+        <Text style={[styles.txDesc, { color: theme.text }]} numberOfLines={1}>
           {item.description}
         </Text>
-        <Text style={[styles.txType, { color: theme.textMuted }]}>
-          {TYPE_LABELS[item.type] || item.type}
-        </Text>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 2 }}>
+          <Text style={[styles.txType, { color: theme.textMuted }]}>
+            {label}
+          </Text>
+        </View>
         <Text style={[styles.txDate, { color: theme.textMuted }]}>
           {dateStr} - {timeStr}
         </Text>
       </View>
       <View style={styles.txRight}>
         <Text style={[styles.txAmount, { color }]}>
-          ₨ {item.amount.toLocaleString()}
+          ₨ {(Number.isFinite(item.amount) ? item.amount : 0).toLocaleString()}
         </Text>
         <View style={styles.balancesRow}>
           <View style={styles.balHintRow}>
             <Ionicons name="cash-outline" size={10} color={theme.textMuted} />
             <Text style={[styles.balHint, { color: theme.textMuted }]}>
-              {item.cash_balance.toLocaleString()}
+              {(Number.isFinite(item.cash_balance)
+                ? item.cash_balance
+                : 0
+              ).toLocaleString()}
             </Text>
           </View>
           <View style={styles.balHintRow}>
@@ -99,7 +95,10 @@ function TransactionItem({ item, onPress, theme }) {
               color={theme.textMuted}
             />
             <Text style={[styles.balHint, { color: theme.textMuted }]}>
-              {item.online_balance.toLocaleString()}
+              {(Number.isFinite(item.online_balance)
+                ? item.online_balance
+                : 0
+              ).toLocaleString()}
             </Text>
           </View>
         </View>
@@ -114,8 +113,15 @@ function TransactionItem({ item, onPress, theme }) {
   );
 }
 
-export default function HistoryScreen({ navigation }) {
+function fmtMoney(n) {
+  const v = Number.isFinite(n) ? n : 0;
+  return v.toLocaleString();
+}
+
+function HistoryScreen({ navigation }) {
   const { theme } = useTheme();
+
+  const [debtors, setDebtors] = useState([]);
   const [transactions, setTransactions] = useState([]);
   const [hasMore, setHasMore] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -125,16 +131,26 @@ export default function HistoryScreen({ navigation }) {
   const LIMIT = 30;
 
   // Filters
-  const [kind, setKind] = useState("all"); // "all" | "cash" | "online"
+  const [kind, setKind] = useState("all"); // "all" | "cash" | "online" | "pending"
+  const [selectedDebtorId, setSelectedDebtorId] = useState("all");
   const [startDate, setStartDate] = useState(null); // ISO string
   const [endDate, setEndDate] = useState(null); // ISO string
+
+  // Search (type or description or debtor)
+  const [searchText, setSearchText] = useState("");
 
   const [pickerTarget, setPickerTarget] = useState(null); // "start" | "end" | null
   const [pickerValue, setPickerValue] = useState(new Date());
 
   const hasAny = useMemo(() => {
-    return Boolean(kind !== "all" || startDate || endDate);
-  }, [kind, startDate, endDate]);
+    return Boolean(
+      kind !== "all" ||
+        selectedDebtorId !== "all" ||
+        startDate ||
+        endDate ||
+        searchText,
+    );
+  }, [kind, selectedDebtorId, startDate, endDate, searchText]);
 
   const formatPickerLabel = (iso) => {
     if (!iso) return "Any";
@@ -158,12 +174,10 @@ export default function HistoryScreen({ navigation }) {
 
   const setAndApplyPicker = (target, date) => {
     if (target === "start") {
-      // start of day
       const d = new Date(date);
       d.setHours(0, 0, 0, 0);
       setStartDate(d.toISOString());
     } else if (target === "end") {
-      // end of day
       const d = new Date(date);
       d.setHours(23, 59, 59, 999);
       setEndDate(d.toISOString());
@@ -182,44 +196,64 @@ export default function HistoryScreen({ navigation }) {
 
   const clearFilters = () => {
     setKind("all");
+    setSelectedDebtorId("all");
     setStartDate(null);
     setEndDate(null);
+    setSearchText("");
   };
 
   const activeQuery = useMemo(() => {
-    const start = startDate;
-    const end = endDate;
-    const kindForDb = kind;
-    return { kind: kindForDb, startDate: start, endDate: end };
-  }, [kind, startDate, endDate]);
+    const q = String(searchText || "")
+      .trim()
+      .toLowerCase();
+    return {
+      kind,
+      debtorId: selectedDebtorId,
+      startDate,
+      endDate,
+      searchQuery: q,
+    };
+  }, [kind, selectedDebtorId, startDate, endDate, searchText]);
 
   const load = async (reset = false) => {
     if (loadingRef.current) return;
     loadingRef.current = true;
 
-    const currentOffset = reset ? 0 : offsetRef.current;
-    const data = await getTransactionsFiltered({
-      limit: LIMIT,
-      offset: currentOffset,
-      kind: activeQuery.kind,
-      startDate: activeQuery.startDate,
-      endDate: activeQuery.endDate,
-    });
+    try {
+      const currentOffset = reset ? 0 : offsetRef.current;
+      const [data, dList] = await Promise.all([
+        getTransactionsFiltered({
+          limit: LIMIT,
+          offset: currentOffset,
+          kind: activeQuery.kind,
+          startDate: activeQuery.startDate,
+          endDate: activeQuery.endDate,
+          searchQuery: activeQuery.searchQuery,
+          debtorId: activeQuery.debtorId,
+        }),
+        reset ? getDebtors() : Promise.resolve(null),
+      ]);
 
-    offsetRef.current = currentOffset + data.length;
+      if (dList) setDebtors(dList);
 
-    if (reset) {
-      setTransactions(data);
-    } else {
-      setTransactions((prev) => {
-        const existingIds = new Set(prev.map((t) => t.id));
-        const fresh = data.filter((t) => !existingIds.has(t.id));
-        return [...prev, ...fresh];
-      });
+      offsetRef.current = currentOffset + data.length;
+
+      if (reset) {
+        setTransactions(data);
+      } else {
+        setTransactions((prev) => {
+          const existingIds = new Set(prev.map((t) => t.id));
+          const fresh = data.filter((t) => !existingIds.has(t.id));
+          return [...prev, ...fresh];
+        });
+      }
+
+      setHasMore(data.length === LIMIT);
+    } catch (e) {
+      console.warn("Failed loading history", e);
+    } finally {
+      loadingRef.current = false;
     }
-
-    setHasMore(data.length === LIMIT);
-    loadingRef.current = false;
   };
 
   // When filters change, reset pagination and reload.
@@ -228,7 +262,13 @@ export default function HistoryScreen({ navigation }) {
       offsetRef.current = 0;
       load(true);
       // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [activeQuery.kind, activeQuery.startDate, activeQuery.endDate]),
+    }, [
+      activeQuery.kind,
+      activeQuery.debtorId,
+      activeQuery.startDate,
+      activeQuery.endDate,
+      activeQuery.searchQuery,
+    ]),
   );
 
   const onRefresh = async () => {
@@ -250,11 +290,11 @@ export default function HistoryScreen({ navigation }) {
   //    user scrolls the spinner and let them close it via the filter UI.
   const handlePickerChange = (event, selectedDate) => {
     if (Platform.OS === "android") {
-      // Always close the native dialog first.
-      setPickerTarget(null);
-      if (event.type === "set" && selectedDate) {
+      // Apply first (needs the current pickerTarget), then close the dialog.
+      if (event.type === "set" && selectedDate && pickerTarget) {
         setAndApplyPicker(pickerTarget, selectedDate);
       }
+      setPickerTarget(null);
       return;
     }
 
@@ -293,9 +333,29 @@ export default function HistoryScreen({ navigation }) {
         contentContainerStyle={{ padding: 16, paddingTop: 0 }}
         ListHeaderComponent={
           <View style={{ marginBottom: 12 }}>
+            <TextInput
+              style={[
+                styles.searchInput,
+                {
+                  backgroundColor: theme.input,
+                  color: theme.text,
+                  borderColor: theme.border,
+                },
+              ]}
+              placeholder="Search by type or description..."
+              placeholderTextColor={theme.placeholder}
+              value={searchText}
+              onChangeText={setSearchText}
+            />
+
             <HistoryFilters
               theme={theme}
               kind={kind}
+              debtors={debtors}
+              selectedDebtorId={selectedDebtorId}
+              onChangeDebtor={(dId) => {
+                setSelectedDebtorId(dId);
+              }}
               startDate={startDate}
               endDate={endDate}
               onChangeKind={(nextKind) => {
@@ -351,6 +411,15 @@ export default function HistoryScreen({ navigation }) {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
+  searchInput: {
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 12,
+    marginTop: 12,
+  },
+
   txItem: {
     flexDirection: "row",
     alignItems: "center",
@@ -358,6 +427,7 @@ const styles = StyleSheet.create({
     padding: 14,
     marginBottom: 8,
   },
+
   txDot: { width: 10, height: 10, borderRadius: 5, marginRight: 12 },
   txInfo: { flex: 1 },
   txDesc: { fontSize: 14, fontWeight: "500" },
@@ -380,3 +450,5 @@ const styles = StyleSheet.create({
     paddingBottom: 10,
   },
 });
+
+export default HistoryScreen;

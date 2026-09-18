@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import {
   View,
   Text,
@@ -12,20 +12,14 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import DateTimePicker from "@react-native-community/datetimepicker";
-import { updateTransaction, deleteTransaction } from "../db/database";
+import {
+  updateTransaction,
+  deleteTransaction,
+  getDebtors,
+  getTypeLabel,
+  IS_DEBT_TYPE,
+} from "../db/database";
 import { useTheme } from "../context/ThemeContext";
-
-const TYPE_LABELS = {
-  my_expense: "My Expense",
-  cash_received: "Others Cash",
-  father_expense: "Father's Expense",
-  father_pays_cash: "Father Paid (Cash)",
-  weekly_allowance: "Weekly Allowance",
-  online_received: "Online Received",
-  online_spent: "Online Spent",
-  cashout: "Cashout",
-  deposit: "Deposit",
-};
 
 const TYPE_COLORS = {
   my_expense: "#ff6b6b",
@@ -38,6 +32,8 @@ const TYPE_COLORS = {
   cashout: "#a9e34b",
   deposit: "#a9e34b",
   father_pays_online: "#69db7c",
+  savings_add: "#f59f00",
+  savings_withdraw: "#12b886",
 };
 
 export default function TransactionDetailScreen({ route, navigation }) {
@@ -45,12 +41,27 @@ export default function TransactionDetailScreen({ route, navigation }) {
   const { transaction } = route.params;
   const [description, setDescription] = useState(transaction.description);
   const [amount, setAmount] = useState(String(transaction.amount));
+  const [debtors, setDebtors] = useState([]);
+  const [selectedDebtorId, setSelectedDebtorId] = useState(
+    transaction.debtor_id || null,
+  );
   const [saving, setSaving] = useState(false);
   const [txDate, setTxDate] = useState(new Date(transaction.date));
   const [showDate, setShowDate] = useState(false);
   const [showTime, setShowTime] = useState(false);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const d = await getDebtors();
+        setDebtors(d);
+      } catch (e) {
+        console.warn("Failed loading debtors", e);
+      }
+    })();
+  }, []);
+
   const color = TYPE_COLORS[transaction.type] || "#aaa";
-  const date = txDate;
   const months = [
     "Jan",
     "Feb",
@@ -65,22 +76,32 @@ export default function TransactionDetailScreen({ route, navigation }) {
     "Nov",
     "Dec",
   ];
-  const hours = date.getHours();
-  const dateStr = `${date.getDate()} ${months[date.getMonth()]} ${date.getFullYear()} - ${hours % 12 || 12}:${String(date.getMinutes()).padStart(2, "0")} ${hours < 12 ? "AM" : "PM"}`;
+  const hours = txDate.getHours();
+  const dateStr = `${txDate.getDate()} ${months[txDate.getMonth()]} ${txDate.getFullYear()} - ${hours % 12 || 12}:${String(txDate.getMinutes()).padStart(2, "0")} ${hours < 12 ? "AM" : "PM"}`;
   const isWeekly = transaction.type === "weekly_allowance";
+  const isDebt =
+    IS_DEBT_TYPE(transaction.type) || transaction.pending_effect !== 0;
+
+  const currentDebtor =
+    debtors.find((d) => d.id === selectedDebtorId) ||
+    (transaction.debtor_name ? { name: transaction.debtor_name } : null);
+  const typeLabel = getTypeLabel(
+    transaction.type,
+    currentDebtor?.name || transaction.debtor_name,
+  );
 
   const handleSave = async () => {
     const amt = parseFloat(amount);
-    if (!isWeekly && (!amt || amt <= 0))
-      return Alert.alert("Enter a valid amount");
+    if (!amt || amt <= 0) return Alert.alert("Enter a valid amount");
     if (!description.trim()) return Alert.alert("Description cannot be empty");
     setSaving(true);
     try {
       await updateTransaction(
         transaction.id,
         description.trim(),
-        isWeekly ? 2000 : amt,
+        amt,
         txDate.toISOString(),
+        isDebt ? selectedDebtorId : null,
       );
       navigation.goBack();
     } catch (e) {
@@ -125,17 +146,24 @@ export default function TransactionDetailScreen({ route, navigation }) {
         >
           <View style={[styles.typeDot, { backgroundColor: color }]} />
           <Text style={[styles.typeLabel, { color }]}>
-            {TYPE_LABELS[transaction.type] || transaction.type}
+            {typeLabel}
           </Text>
         </View>
 
-        <Text style={[styles.dateText, { color: theme.textMuted }]}>
-          {dateStr}
-        </Text>
+        <View style={styles.dateHeaderRow}>
+          <Text style={[styles.dateText, { color: theme.textMuted }]}>
+            {dateStr}
+          </Text>
+
+          {/* Day of transaction on the right */}
+          <Text style={[styles.dayText, { color: theme.textSecondary }]}>
+            {txDate.toLocaleDateString("en-US", { weekday: "long" })}
+          </Text>
+        </View>
 
         <View style={[styles.balanceCard, { backgroundColor: theme.card }]}>
           <Text style={[styles.balanceTitle, { color: theme.textSecondary }]}>
-            Balances after this transaction
+            Balances After This Transaction
           </Text>
           <View style={styles.balanceRow}>
             <BalanceItem
@@ -146,6 +174,11 @@ export default function TransactionDetailScreen({ route, navigation }) {
             <BalanceItem
               label="Online"
               value={transaction.online_balance}
+              theme={theme}
+            />
+            <BalanceItem
+              label="Pending"
+              value={transaction.pending_balance}
               theme={theme}
             />
           </View>
@@ -166,10 +199,64 @@ export default function TransactionDetailScreen({ route, navigation }) {
               value={transaction.online_effect}
               theme={theme}
             />
+            <EffectItem
+              label="Pending"
+              value={transaction.pending_effect}
+              theme={theme}
+            />
           </View>
         </View>
 
         <View style={[styles.formCard, { backgroundColor: theme.card }]}>
+          {isDebt && debtors.length > 0 && (
+            <View style={{ marginBottom: 12 }}>
+              <Text style={[styles.label, { color: theme.textSecondary, marginTop: 0 }]}>
+                Tracked Person
+              </Text>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{ flexDirection: "row", gap: 8, paddingVertical: 4 }}
+              >
+                {debtors.map((d) => {
+                  const isSelected = selectedDebtorId === d.id;
+                  return (
+                    <TouchableOpacity
+                      key={`edit-d-${d.id}`}
+                      style={[
+                        styles.debtorChip,
+                        {
+                          backgroundColor: theme.input,
+                          borderColor: theme.border,
+                        },
+                        isSelected && {
+                          borderColor: "#6c63ff",
+                          backgroundColor: "#6c63ff22",
+                        },
+                      ]}
+                      onPress={() => setSelectedDebtorId(d.id)}
+                    >
+                      <Ionicons
+                        name={isSelected ? "person" : "person-outline"}
+                        size={14}
+                        color={isSelected ? "#6c63ff" : theme.textMuted}
+                      />
+                      <Text
+                        style={[
+                          styles.debtorChipText,
+                          { color: isSelected ? "#6c63ff" : theme.text },
+                          isSelected && { fontWeight: "700" },
+                        ]}
+                      >
+                        {d.name}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+            </View>
+          )}
+
           <Text style={[styles.label, { color: theme.textSecondary }]}>
             Description
           </Text>
@@ -187,27 +274,24 @@ export default function TransactionDetailScreen({ route, navigation }) {
             placeholderTextColor={theme.placeholder}
           />
 
-          {!isWeekly && (
-            <>
-              <Text style={[styles.label, { color: theme.textSecondary }]}>
-                Amount (₨)
-              </Text>
-              <TextInput
-                style={[
-                  styles.input,
-                  {
-                    backgroundColor: theme.input,
-                    color: theme.text,
-                    borderColor: theme.border,
-                  },
-                ]}
-                value={amount}
-                onChangeText={setAmount}
-                keyboardType="numeric"
-                placeholderTextColor={theme.placeholder}
-              />
-            </>
-          )}
+          <Text style={[styles.label, { color: theme.textSecondary }]}>
+            Amount (₨)
+          </Text>
+          <TextInput
+            style={[
+              styles.input,
+              {
+                backgroundColor: theme.input,
+                color: theme.text,
+                borderColor: theme.border,
+              },
+            ]}
+            value={amount}
+            onChangeText={setAmount}
+            keyboardType="numeric"
+            placeholderTextColor={theme.placeholder}
+          />
+
           <Text style={[styles.label, { color: theme.textSecondary }]}>
             Date & Time
           </Text>
@@ -273,6 +357,7 @@ export default function TransactionDetailScreen({ route, navigation }) {
 
         <View style={{ height: 40 }} />
       </ScrollView>
+
       {showDate && (
         <DateTimePicker
           value={txDate}
@@ -326,7 +411,7 @@ function BalanceItem({ label, value, theme }) {
     <View style={styles.balItem}>
       <Text style={[styles.balLabel, { color: theme.textMuted }]}>{label}</Text>
       <Text style={[styles.balValue, { color: theme.text }]}>
-        ₨ {value.toLocaleString()}
+        ₨ {(Number.isFinite(value) ? value : 0).toLocaleString()}
       </Text>
     </View>
   );
@@ -339,7 +424,9 @@ function EffectItem({ label, value, theme }) {
     <View style={styles.balItem}>
       <Text style={[styles.balLabel, { color: theme.textMuted }]}>{label}</Text>
       <Text style={[styles.balValue, { color }]}>
-        {value !== 0 ? `${prefix}${value.toLocaleString()}` : "—"}
+        {Number.isFinite(value) && value !== 0
+          ? `${prefix}${value.toLocaleString()}`
+          : "—"}
       </Text>
     </View>
   );
@@ -373,7 +460,16 @@ const styles = StyleSheet.create({
   },
   typeDot: { width: 8, height: 8, borderRadius: 4, marginRight: 8 },
   typeLabel: { fontSize: 14, fontWeight: "600" },
-  dateText: { fontSize: 12, marginBottom: 20 },
+  dateHeaderRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "flex-end",
+    marginBottom: 20,
+    gap: 12,
+  },
+  dateText: { fontSize: 12 },
+  dayText: { fontSize: 12, fontWeight: "600" },
+
   balanceCard: { borderRadius: 14, padding: 16, marginBottom: 12 },
   effectCard: { borderRadius: 14, padding: 16, marginBottom: 20 },
   balanceTitle: {
@@ -389,6 +485,19 @@ const styles = StyleSheet.create({
   formCard: { borderRadius: 14, padding: 16, marginBottom: 16 },
   label: { fontSize: 13, marginBottom: 6, marginTop: 8 },
   input: { borderRadius: 10, padding: 14, fontSize: 16, borderWidth: 1 },
+  debtorChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  debtorChipText: {
+    fontSize: 13,
+    fontWeight: "600",
+  },
   saveBtn: {
     backgroundColor: "#6c63ff",
     borderRadius: 14,

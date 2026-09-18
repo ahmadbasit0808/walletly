@@ -10,19 +10,25 @@ import {
   KeyboardAvoidingView,
   Platform,
 } from "react-native";
-import { setSetting } from "../db/database";
+import { setSetting, getDb } from "../db/database";
 import { useTheme } from "../context/ThemeContext";
 
 export default function SetupScreen({ onComplete }) {
   const { theme } = useTheme();
   const [cash, setCash] = useState("");
   const [online, setOnline] = useState("");
+  const [savings, setSavings] = useState("");
 
   const handleStart = async () => {
     const c = parseFloat(cash) || 0;
     const o = parseFloat(online) || 0;
+    const s = parseFloat(savings) || 0;
+
     await setSetting("opening_cash", c);
     await setSetting("opening_online", o);
+    await setSetting("opening_pending", 0);
+    await setSetting("opening_savings", s);
+
     await setSetting("setup_done", "1");
     onComplete();
   };
@@ -83,6 +89,25 @@ export default function SetupScreen({ onComplete }) {
             placeholderTextColor={theme.placeholder}
             value={online}
             onChangeText={setOnline}
+          />
+
+          <Text style={[styles.label, { color: theme.textSecondary }]}>
+            Savings (Private Vault)
+          </Text>
+          <TextInput
+            style={[
+              styles.input,
+              {
+                backgroundColor: theme.input,
+                color: theme.text,
+                borderColor: theme.border,
+              },
+            ]}
+            keyboardType="numeric"
+            placeholder="e.g. 12000"
+            placeholderTextColor={theme.placeholder}
+            value={savings}
+            onChangeText={setSavings}
           />
         </View>
 

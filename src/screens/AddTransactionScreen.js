@@ -1,4 +1,4 @@
-import React, { useState, useRef } from "react";
+import React, { useState, useRef, useEffect, useCallback } from "react";
 import {
   View,
   Text,
@@ -10,73 +10,48 @@ import {
   KeyboardAvoidingView,
   Platform,
 } from "react-native";
+import { useFocusEffect } from "@react-navigation/native";
 import { Ionicons } from "@expo/vector-icons";
 import DateTimePicker from "@react-native-community/datetimepicker";
-import { addTransaction } from "../db/database";
+import {
+  addTransaction,
+  getDebtors,
+  IS_DEBT_TYPE,
+  updateDebtorAllowance,
+} from "../db/database";
 import { useTheme } from "../context/ThemeContext";
-
-const TRANSACTION_TYPES = [
-  {
-    key: "my_expense",
-    label: "My Expense",
-    icon: "cart-outline",
-    color: "#ff6b6b",
-    desc: "Snack, food, outing — cash decreases",
-  },
-  {
-    key: "cash_received",
-    label: "Others Cash",
-    icon: "cash-outline",
-    color: "#69db7c",
-    desc: "Received cash from someone — cash increases",
-  },
-
-  {
-    key: "online_received",
-    label: "Online Received",
-    icon: "arrow-down-circle-outline",
-    color: "#69db7c",
-    desc: "Money received in online account",
-  },
-  {
-    key: "online_spent",
-    label: "Online Spent",
-    icon: "arrow-up-circle-outline",
-    color: "#ff6b6b",
-    desc: "Paid something from online account",
-  },
-  {
-    key: "cashout",
-    label: "Cashout (Online→Cash)",
-    icon: "arrow-down-circle-outline",
-    color: "#a9e34b",
-    desc: "Withdraw from online to cash",
-  },
-  {
-    key: "deposit",
-    label: "Deposit (Cash→Online)",
-    icon: "arrow-up-circle-outline",
-    color: "#a9e34b",
-    desc: "Put cash into online account",
-  },
-];
 
 const getEffects = (type, amount) => {
   switch (type) {
     case "my_expense":
-      return { cash: -amount, online: 0 };
+      return { cash: -amount, online: 0, pending: 0 };
     case "cash_received":
-      return { cash: amount, online: 0 };
+      return { cash: amount, online: 0, pending: 0 };
+    case "father_expense":
+    case "debt_expense":
+      return { cash: -amount, online: 0, pending: amount };
+    case "father_pays_cash":
+    case "debt_paid_cash":
+      return { cash: amount, online: 0, pending: -amount };
+    case "weekly_allowance":
+      return { cash: 0, online: 0, pending: amount };
     case "online_received":
-      return { cash: 0, online: amount };
+      return { cash: 0, online: amount, pending: 0 };
     case "online_spent":
-      return { cash: 0, online: -amount };
+      return { cash: 0, online: -amount, pending: 0 };
     case "cashout":
-      return { cash: amount, online: -amount };
+      return { cash: amount, online: -amount, pending: 0 };
     case "deposit":
-      return { cash: -amount, online: amount };
+      return { cash: -amount, online: amount, pending: 0 };
+    case "father_pays_online":
+    case "debt_paid_online":
+      return { cash: 0, online: amount, pending: -amount };
+    case "savings_add":
+      return { cash: -amount, online: 0, pending: 0 };
+    case "savings_withdraw":
+      return { cash: amount, online: 0, pending: 0 };
     default:
-      return { cash: 0, online: 0 };
+      return { cash: 0, online: 0, pending: 0 };
   }
 };
 
@@ -112,16 +87,157 @@ const formatTime = (date) => {
   }`;
 };
 
-export default function AddTransactionScreen({ navigation }) {
+export default function AddTransactionScreen({ route, navigation }) {
   const { theme } = useTheme();
-  const [selectedType, setSelectedType] = useState(null);
+  const presetType = route.params?.presetType;
+  const presetDebtorId = route.params?.presetDebtorId;
+
+  const [debtors, setDebtors] = useState([]);
+  const [selectedDebtorId, setSelectedDebtorId] = useState(presetDebtorId || null);
+  const [selectedType, setSelectedType] = useState(presetType || null);
   const [amount, setAmount] = useState("");
   const [description, setDescription] = useState("");
+  const [updateAllowanceForFuture, setUpdateAllowanceForFuture] = useState(false);
   const [loading, setLoading] = useState(false);
   const scrollRef = useRef(null);
+  const isAllowance = selectedType === "weekly_allowance";
 
   const [txDate, setTxDate] = useState(new Date());
   const [pickerMode, setPickerMode] = useState(null); // "date" | "time" | null
+
+  const loadDebtors = async () => {
+    try {
+      const data = await getDebtors();
+      setDebtors(data);
+      const activeId = selectedDebtorId || presetDebtorId || (data.length > 0 ? data[0].id : null);
+      if (!selectedDebtorId && activeId) {
+        setSelectedDebtorId(activeId);
+      }
+      if (selectedType === "weekly_allowance" && !amount) {
+        const found = data.find((d) => d.id === activeId) || data[0];
+        if (found && found.allowance_amount > 0) {
+          setAmount(String(found.allowance_amount));
+        }
+      }
+    } catch (e) {
+      console.warn("Failed loading debtors in add tx", e);
+    }
+  };
+
+  useFocusEffect(
+    useCallback(() => {
+      loadDebtors();
+    }, []),
+  );
+
+  const activeDebtor =
+    debtors.find((d) => d.id === selectedDebtorId) || debtors[0];
+  const personName = activeDebtor?.name || "Person";
+
+  const handleSelectDebtor = (debtor) => {
+    setSelectedDebtorId(debtor.id);
+    if (selectedType === "weekly_allowance") {
+      if (debtor.allowance_amount > 0) {
+        setAmount(String(debtor.allowance_amount));
+      }
+    }
+  };
+
+  const handleSelectType = (typeKey) => {
+    setSelectedType(typeKey);
+    if (typeKey === "weekly_allowance") {
+      if (activeDebtor?.allowance_amount > 0) {
+        setAmount(String(activeDebtor.allowance_amount));
+      }
+    }
+  };
+
+  const TRANSACTION_TYPES = [
+    {
+      key: "my_expense",
+      label: "My Expense",
+      icon: "cart-outline",
+      color: "#ff6b6b",
+      desc: "Snack, food, outing — cash decreases",
+    },
+    {
+      key: "online_spent",
+      label: "Online Spent",
+      icon: "arrow-up-circle-outline",
+      color: "#ff6b6b",
+      desc: "Paid something from online account",
+    },
+    {
+      key: "father_expense",
+      label: "Person's Expense (Lent)",
+      icon: "car-outline",
+      color: "#ffa94d",
+      desc: "Cash spent for a tracked person — they owe you more",
+    },
+    {
+      key: "father_pays_cash",
+      label: "Person Paid (Cash)",
+      icon: "cash-outline",
+      color: "#69db7c",
+      desc: "Tracked person gives you cash — reduces what they owe",
+    },
+    {
+      key: "father_pays_online",
+      label: "Person Paid (Online)",
+      icon: "phone-portrait-outline",
+      color: "#69db7c",
+      desc: "Tracked person transfers online — reduces what they owe",
+    },
+    {
+      key: "weekly_allowance",
+      label: "Allowance",
+      icon: "calendar-outline",
+      color: "#74c0fc",
+      desc: "Recurring pocket money / allowance for a tracked person",
+    },
+    {
+      key: "online_received",
+      label: "Online Received",
+      icon: "arrow-down-circle-outline",
+      color: "#69db7c",
+      desc: "Money received in online account",
+    },
+    {
+      key: "cash_received",
+      label: "Others Cash",
+      icon: "cash-outline",
+      color: "#69db7c",
+      desc: "Received cash from someone — cash increases",
+    },
+    {
+      key: "cashout",
+      label: "Cashout (Online→Cash)",
+      icon: "arrow-down-circle-outline",
+      color: "#a9e34b",
+      desc: "Withdraw from online to cash",
+    },
+    {
+      key: "deposit",
+      label: "Deposit (Cash→Online)",
+      icon: "arrow-up-circle-outline",
+      color: "#a9e34b",
+      desc: "Put cash into online account",
+    },
+    {
+      key: "savings_add",
+      label: "Add to Savings",
+      icon: "archive-outline",
+      color: "#f59f00",
+      desc: "Move cash into savings (cash decreases)",
+    },
+    {
+      key: "savings_withdraw",
+      label: "Withdraw Savings",
+      icon: "wallet-outline",
+      color: "#12b886",
+      desc: "Take money out of savings (cash increases)",
+    },
+  ];
 
   const scrollToEnd = () =>
     setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 150);
@@ -144,13 +260,19 @@ export default function AddTransactionScreen({ navigation }) {
     if (!selectedType) return Alert.alert("Select a transaction type");
     const amt = parseFloat(amount);
     if (!amt || amt <= 0) return Alert.alert("Enter a valid amount");
-
+    const typeObj = TRANSACTION_TYPES.find((t) => t.key === selectedType);
     const desc =
       description.trim() ||
-      TRANSACTION_TYPES.find((t) => t.key === selectedType)?.label;
-
+      (isAllowance && activeDebtor
+        ? `${personName}'s Allowance`
+        : typeObj?.label);
     const finalAmount = amt;
     const effects = getEffects(selectedType, finalAmount);
+    const isDebt = IS_DEBT_TYPE(selectedType) || effects.pending !== 0;
+    const debtorIdToSave = isDebt
+      ? selectedDebtorId || activeDebtor?.id || null
+      : null;
+
     setLoading(true);
     try {
       await addTransaction(
@@ -159,8 +281,19 @@ export default function AddTransactionScreen({ navigation }) {
         finalAmount,
         effects.cash,
         effects.online,
+        effects.pending,
         txDate.toISOString(),
+        debtorIdToSave,
       );
+
+      if (isAllowance && updateAllowanceForFuture && debtorIdToSave) {
+        await updateDebtorAllowance(
+          debtorIdToSave,
+          finalAmount,
+          activeDebtor?.allowance_frequency || "weekly",
+        );
+      }
+
       navigation.goBack();
     } catch (e) {
       Alert.alert("Error", e.message);
@@ -194,7 +327,7 @@ export default function AddTransactionScreen({ navigation }) {
                 backgroundColor: theme.cardAlt,
               },
             ]}
-            onPress={() => setSelectedType(type.key)}
+            onPress={() => handleSelectType(type.key)}
           >
             <View
               style={[styles.typeIcon, { backgroundColor: type.color + "22" }]}
@@ -217,6 +350,72 @@ export default function AddTransactionScreen({ navigation }) {
 
         {selectedType && (
           <View style={[styles.formCard, { backgroundColor: theme.card }]}>
+            {IS_DEBT_TYPE(selectedType) && debtors.length > 0 && (
+              <View style={{ marginBottom: 12 }}>
+                <Text
+                  style={[
+                    styles.label,
+                    { color: theme.textSecondary, marginTop: 0 },
+                  ]}
+                >
+                  Tracked Person
+                </Text>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.debtorSelectRow}
+                >
+                  {debtors.map((d) => {
+                    const isSelected =
+                      (selectedDebtorId || debtors[0]?.id) === d.id;
+                    return (
+                      <TouchableOpacity
+                        key={`select-d-${d.id}`}
+                        style={[
+                          styles.debtorSelectChip,
+                          {
+                            backgroundColor: theme.input,
+                            borderColor: theme.border,
+                          },
+                          isSelected && {
+                            borderColor: "#6c63ff",
+                            backgroundColor: "#6c63ff22",
+                          },
+                        ]}
+                        onPress={() => handleSelectDebtor(d)}
+                      >
+                        <Ionicons
+                          name={isSelected ? "person" : "person-outline"}
+                          size={14}
+                          color={isSelected ? "#6c63ff" : theme.textMuted}
+                        />
+                        <Text
+                          style={[
+                            styles.debtorSelectChipText,
+                            { color: isSelected ? "#6c63ff" : theme.text },
+                            isSelected && { fontWeight: "700" },
+                          ]}
+                        >
+                          {d.name}
+                        </Text>
+                        {d.allowance_amount > 0 && selectedType === "weekly_allowance" && (
+                          <Text
+                            style={{
+                              fontSize: 11,
+                              color: isSelected ? "#6c63ff" : theme.textMuted,
+                              marginLeft: 2,
+                            }}
+                          >
+                            (₨ {d.allowance_amount.toLocaleString()})
+                          </Text>
+                        )}
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+              </View>
+            )}
+
             <View>
               <Text style={[styles.label, { color: theme.textSecondary }]}>
                 Amount (₨)
@@ -238,6 +437,46 @@ export default function AddTransactionScreen({ navigation }) {
                 onFocus={scrollToEnd}
               />
             </View>
+
+            {isAllowance && (
+              <View style={{ marginTop: 8 }}>
+                <Text style={styles.weeklyNote}>
+                  Adds ₨ {parseFloat(amount || "0").toLocaleString()} to {personName}'s balance
+                  {activeDebtor?.allowance_frequency
+                    ? ` (${activeDebtor.allowance_frequency})`
+                    : ""}
+                </Text>
+
+                <TouchableOpacity
+                  style={[
+                    styles.futureAllowanceRow,
+                    { backgroundColor: theme.input, borderColor: theme.border },
+                  ]}
+                  onPress={() =>
+                    setUpdateAllowanceForFuture(!updateAllowanceForFuture)
+                  }
+                  activeOpacity={0.7}
+                >
+                  <Ionicons
+                    name={
+                      updateAllowanceForFuture ? "checkbox" : "square-outline"
+                    }
+                    size={20}
+                    color={
+                      updateAllowanceForFuture ? "#6c63ff" : theme.textMuted
+                    }
+                  />
+                  <Text
+                    style={[
+                      styles.futureAllowanceText,
+                      { color: theme.text },
+                    ]}
+                  >
+                    Update {personName}'s default allowance for future
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            )}
 
             <Text style={[styles.label, { color: theme.textSecondary }]}>
               Description (optional)
@@ -420,6 +659,24 @@ const styles = StyleSheet.create({
     textAlign: "center",
     padding: 12,
   },
+  debtorSelectRow: {
+    flexDirection: "row",
+    gap: 8,
+    paddingVertical: 4,
+  },
+  debtorSelectChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  debtorSelectChipText: {
+    fontSize: 13,
+    fontWeight: "600",
+  },
   saveBtn: {
     backgroundColor: "#6c63ff",
     borderRadius: 14,
@@ -428,4 +685,17 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
   saveBtnText: { color: "#fff", fontSize: 16, fontWeight: "700" },
+  futureAllowanceRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    padding: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+    marginTop: 8,
+  },
+  futureAllowanceText: {
+    fontSize: 13,
+    flex: 1,
+  },
 });

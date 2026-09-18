@@ -8,11 +8,23 @@ import {
   RefreshControl,
 } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
-import { getTransactionsByDateRange } from "../db/database";
+import {
+  getDebtors,
+  getTransactionsByDateRange,
+  getTypeLabel,
+} from "../db/database";
 import { useTheme } from "../context/ThemeContext";
 
 const EXPENSE_TYPES = ["my_expense", "online_spent"];
-const INCOME_TYPES = ["online_received", "cashout", "cash_received"];
+const MONEY_TYPES = [
+  "father_pays_cash",
+  "cash_received",
+  "father_pays_online",
+  "online_received",
+  "debt_paid_cash",
+  "debt_paid_online",
+];
+const EXCLUDED_SUMMARY_TYPES = new Set(["savings_add", "savings_withdraw"]);
 
 function getWeekRange(offset = 0) {
   const now = new Date();
@@ -48,7 +60,7 @@ function StatRow({ label, value, color, theme }) {
         {label}
       </Text>
       <Text style={[styles.statValue, { color: color || theme.text }]}>
-        ₨ {value.toLocaleString()}
+        ₨ {(Number.isFinite(value) ? value : 0).toLocaleString()}
       </Text>
     </View>
   );
@@ -57,28 +69,21 @@ function StatRow({ label, value, color, theme }) {
 function CategoryBreakdown({ transactions, theme }) {
   const categories = {};
   transactions.forEach((t) => {
-    if (!categories[t.type]) categories[t.type] = 0;
-    categories[t.type] += t.amount;
+    if (EXCLUDED_SUMMARY_TYPES.has(t.type)) return;
+    const label = getTypeLabel(t.type, t.debtor_name);
+    if (!categories[label]) categories[label] = 0;
+    categories[label] += t.amount;
   });
-
-  const TYPE_LABELS = {
-    my_expense: "My Expenses",
-    cash_received: "Others Cash",
-    online_received: "Online Received",
-    online_spent: "Online Spent",
-    cashout: "Cashout",
-    deposit: "Deposit",
-  };
 
   return (
     <View style={[styles.card, { backgroundColor: theme.card }]}>
       <Text style={[styles.cardTitle, { color: theme.textSecondary }]}>
         By Category
       </Text>
-      {Object.entries(categories).map(([type, total]) => (
+      {Object.entries(categories).map(([label, total]) => (
         <StatRow
-          key={type}
-          label={TYPE_LABELS[type] || type}
+          key={label}
+          label={label}
           value={total}
           theme={theme}
         />
@@ -92,21 +97,85 @@ function CategoryBreakdown({ transactions, theme }) {
   );
 }
 
+function DebtorBreakdown({ debtors, transactions, theme }) {
+  if (!debtors || debtors.length === 0) return null;
+
+  // Calculate per-debtor stats for this period
+  const debtorStats = debtors.map((d) => {
+    const txs = transactions.filter((t) => t.debtor_id === d.id);
+    const spentFor = txs
+      .filter((t) => t.pending_effect > 0)
+      .reduce((s, t) => s + t.amount, 0);
+    const repaidBy = txs
+      .filter((t) => t.pending_effect < 0)
+      .reduce((s, t) => s + t.amount, 0);
+    const netPeriod = spentFor - repaidBy;
+    return {
+      ...d,
+      periodSpent: spentFor,
+      periodRepaid: repaidBy,
+      netPeriod,
+      txCount: txs.length,
+    };
+  });
+
+  return (
+    <View style={[styles.card, { backgroundColor: theme.card }]}>
+      <Text style={[styles.cardTitle, { color: theme.textSecondary }]}>
+        People / Debt Summary
+      </Text>
+      {debtorStats.map((d) => (
+        <View
+          key={`summary-debtor-${d.id}`}
+          style={[styles.debtorSummaryItem, { borderBottomColor: theme.border }]}
+        >
+          <View style={styles.debtorSummaryTop}>
+            <Text style={[styles.debtorSummaryName, { color: theme.text }]}>
+              {d.name}
+            </Text>
+            <Text
+              style={[
+                styles.debtorSummaryBalance,
+                { color: d.current_balance >= 0 ? "#ffa94d" : "#ff6b6b" },
+              ]}
+            >
+              ₨ {Math.abs(d.current_balance).toLocaleString()}{" "}
+              <Text style={{ fontSize: 11, fontWeight: "normal" }}>
+                {d.current_balance >= 0 ? "(owes)" : "(you owe)"}
+              </Text>
+            </Text>
+          </View>
+          <View style={styles.debtorSummarySub}>
+            <Text style={[styles.debtorSummarySubText, { color: theme.textMuted }]}>
+              This period: Spent ₨ {d.periodSpent.toLocaleString()} • Repaid ₨ {d.periodRepaid.toLocaleString()}
+            </Text>
+          </View>
+        </View>
+      ))}
+    </View>
+  );
+}
+
 export default function SummaryScreen() {
   const { theme } = useTheme();
   const [mode, setMode] = useState("week");
   const [offset, setOffset] = useState(0);
+  const [debtors, setDebtors] = useState([]);
   const [transactions, setTransactions] = useState([]);
   const [refreshing, setRefreshing] = useState(false);
 
   const load = async () => {
     const range =
       mode === "week" ? getWeekRange(offset) : getMonthRange(offset);
-    const data = await getTransactionsByDateRange(
-      range.start.toISOString(),
-      range.end.toISOString(),
-    );
+    const [data, d] = await Promise.all([
+      getTransactionsByDateRange(
+        range.start.toISOString(),
+        range.end.toISOString(),
+      ),
+      getDebtors(),
+    ]);
     setTransactions(data);
+    setDebtors(d);
   };
 
   useFocusEffect(
@@ -123,9 +192,26 @@ export default function SummaryScreen() {
   const totalSpent = transactions
     .filter((t) => EXPENSE_TYPES.includes(t.type))
     .reduce((s, t) => s + t.amount, 0);
-  const totalReceived = transactions
-    .filter((t) => INCOME_TYPES.includes(t.type))
+  const totalMoney = transactions
+    .filter((t) => MONEY_TYPES.includes(t.type))
     .reduce((s, t) => s + t.amount, 0);
+  const allowanceAdded = transactions
+    .filter((t) => t.type === "weekly_allowance")
+    .reduce((s, t) => s + t.amount, 0);
+  const debtExpenses = transactions
+    .filter((t) => t.pending_effect > 0 && t.type !== "weekly_allowance")
+    .reduce((s, t) => s + t.amount, 0);
+  const debtRepaid = transactions
+    .filter((t) => t.pending_effect < 0)
+    .reduce((s, t) => s + t.amount, 0);
+
+  const singlePerson = debtors.length === 1 ? debtors[0] : null;
+  const personExpenseLabel = singlePerson
+    ? `${singlePerson.name}'s Expenses`
+    : "People Expenses (Lent)";
+  const personRepaidLabel = singlePerson
+    ? `${singlePerson.name} Repaid`
+    : "People Repayments";
 
   const getRangeLabel = () => {
     const months = [
@@ -228,27 +314,55 @@ export default function SummaryScreen() {
           Overview
         </Text>
         <StatRow
-          label="Total Spent (You)"
+          label="Total Spent"
           value={totalSpent}
           color="#ff6b6b"
           theme={theme}
         />
-
         <StatRow
-          label="Cash Received"
-          value={totalReceived}
+          label={personExpenseLabel}
+          value={debtExpenses}
+          color="#ffa94d"
+          theme={theme}
+        />
+        <StatRow
+          label="Money Received"
+          value={totalMoney}
           color="#69db7c"
           theme={theme}
         />
-
+        {allowanceAdded > 0 && (
+          <StatRow
+            label="Allowance Added"
+            value={allowanceAdded}
+            color="#74c0fc"
+            theme={theme}
+          />
+        )}
+        <StatRow
+          label={personRepaidLabel}
+          value={debtRepaid}
+          color="#69db7c"
+          theme={theme}
+        />
         <View style={styles.divider} />
         <StatRow
-          label="Net (Received - Spent)"
-          value={totalReceived - totalSpent}
-          color={totalReceived - totalSpent >= 0 ? "#69db7c" : "#ff6b6b"}
+          label="Net (Gained)"
+          value={totalMoney - totalSpent - debtExpenses}
+          color={
+            totalMoney - totalSpent - debtExpenses >= 0
+              ? "#69db7c"
+              : "#ff6b6b"
+          }
           theme={theme}
         />
       </View>
+
+      <DebtorBreakdown
+        debtors={debtors}
+        transactions={transactions}
+        theme={theme}
+      />
 
       <CategoryBreakdown transactions={transactions} theme={theme} />
       <View style={{ height: 40 }} />
@@ -294,4 +408,29 @@ const styles = StyleSheet.create({
   statValue: { fontSize: 14, fontWeight: "600" },
   divider: { height: 1, backgroundColor: "#6c63ff33", marginVertical: 8 },
   empty: { textAlign: "center", padding: 20 },
+  debtorSummaryItem: {
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+  },
+  debtorSummaryTop: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: 4,
+  },
+  debtorSummaryName: {
+    fontSize: 14,
+    fontWeight: "700",
+  },
+  debtorSummaryBalance: {
+    fontSize: 14,
+    fontWeight: "700",
+  },
+  debtorSummarySub: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  debtorSummarySubText: {
+    fontSize: 12,
+  },
 });

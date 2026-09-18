@@ -18,6 +18,10 @@ import SummaryScreen from "./src/screens/SummaryScreen";
 import TransactionDetailScreen from "./src/screens/TransactionDetailScreen";
 import SettingsScreen from "./src/screens/SettingsScreen";
 import OpeningBalancesScreen from "./src/screens/OpeningBalancesScreen";
+import PrivateVaultScreen from "./src/screens/PrivateVaultScreen";
+
+import DebtorsScreen from "./src/screens/DebtorsScreen";
+import DebtorDetailScreen from "./src/screens/DebtorDetailScreen";
 
 const Tab = createBottomTabNavigator();
 const Stack = createNativeStackNavigator();
@@ -101,6 +105,26 @@ function AppInner() {
       <Stack.Navigator screenOptions={{ headerShown: false }}>
         <Stack.Screen name="Main" component={MainTabs} />
         <Stack.Screen
+          name="Debtors"
+          component={DebtorsScreen}
+          options={{
+            headerShown: true,
+            title: "People & Debtors",
+            headerStyle: { backgroundColor: theme.header },
+            headerTintColor: theme.text,
+          }}
+        />
+        <Stack.Screen
+          name="DebtorDetail"
+          component={DebtorDetailScreen}
+          options={({ route }) => ({
+            headerShown: true,
+            title: route.params?.debtorName || "Person Ledger",
+            headerStyle: { backgroundColor: theme.header },
+            headerTintColor: theme.text,
+          })}
+        />
+        <Stack.Screen
           name="TransactionDetail"
           component={TransactionDetailScreen}
           options={{
@@ -127,6 +151,16 @@ function AppInner() {
           options={{
             headerShown: true,
             title: "Opening Balance",
+            headerStyle: { backgroundColor: theme.header },
+            headerTintColor: theme.text,
+          }}
+        />
+        <Stack.Screen
+          name="PrivateVault"
+          component={PrivateVaultScreen}
+          options={{
+            headerShown: true,
+            title: "Private Vault",
             headerStyle: { backgroundColor: theme.header },
             headerTintColor: theme.text,
           }}
