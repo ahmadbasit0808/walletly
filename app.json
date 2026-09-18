@@ -1,7 +1,7 @@
 {
   "expo": {
     "name": "Walletly",
-    "slug": "wal",
+    "slug": "walletly",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -33,7 +33,7 @@
       "@react-native-community/datetimepicker"
     ],
     "updates": {
-      "url": "https://u.expo.dev/52c12bab-2a11-4674-94ca-612735f3af20",
+      "url": "https://u.expo.dev/40a7f733-d23f-4523-9b8e-2ad3c54c580f",
       "enabled": true,
       "fallbackToCacheTimeout": 0
     },
@@ -42,7 +42,7 @@
     },
     "extra": {
       "eas": {
-        "projectId": "52c12bab-2a11-4674-94ca-612735f3af20"
+        "projectId": "40a7f733-d23f-4523-9b8e-2ad3c54c580f"
       }
     }
   }
